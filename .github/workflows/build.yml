@@ -1,0 +1,84 @@
+# Builds musicz on GitHub's own virtual machines every time a release is published,
+# and attaches musicz.exe (Windows) and musicz-mac.zip (Intel Mac, also runs on newer Macs) to it.
+# You can also start it by hand: Actions tab -> "Build musicz" -> Run workflow (pick the release tag).
+name: Build musicz
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach to (e.g. v1.8)"
+        required: true
+
+permissions:
+  contents: write          # lets the build attach files to the release
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the version matches the tag
+        shell: bash
+        run: |
+          V=$(python -c "import installer; print(installer.VERSION)")
+          if [ "v$V" != "$TAG" ] && [ "$V" != "$TAG" ]; then
+            echo "::error::installer.py says VERSION = $V but the release tag is $TAG. Make them match."; exit 1
+          fi
+      - name: Install build tools
+        run: python -m pip install --disable-pip-version-check pyinstaller slskd-api mutagen requests
+      - name: Build musicz.exe
+        run: |
+          python make_version_info.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name musicz `
+            --icon musicz.ico --add-data "musicz.ico;." --version-file version_info.txt `
+            --hidden-import download_tag_organize --hidden-import library_utils `
+            --hidden-import mb_helper --hidden-import deezer_helper `
+            --hidden-import usb_sync --hidden-import mascot_sprite --hidden-import installer `
+            --collect-submodules slskd_api music_bot_app.py
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum dist/musicz.exe | cut -d' ' -f1 > dist/musicz.exe.sha256
+          gh release upload "$TAG" dist/musicz.exe dist/musicz.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+  mac:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: |
+          python -c "import tkinter; tkinter.Tcl(); print('tkinter', tkinter.TkVersion)"
+          python -m pip install --disable-pip-version-check pyinstaller slskd-api mutagen requests pillow
+      - name: Build musicz.app
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --name musicz \
+            --icon musicz.ico --add-data "musicz.ico:." \
+            --osx-bundle-identifier com.josehoffmann.musicz \
+            --hidden-import download_tag_organize --hidden-import library_utils \
+            --hidden-import mb_helper --hidden-import deezer_helper \
+            --hidden-import usb_sync --hidden-import mascot_sprite --hidden-import installer \
+            --collect-submodules slskd_api music_bot_app.py
+          ditto -c -k --sequesterRsrc --keepParent dist/musicz.app musicz-mac.zip
+          shasum -a 256 musicz-mac.zip | cut -d' ' -f1 > musicz-mac.zip.sha256
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" musicz-mac.zip musicz-mac.zip.sha256 --clobber --repo "$GITHUB_REPOSITORY"
