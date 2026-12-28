@@ -55,27 +55,34 @@ jobs:
           gh release upload "$TAG" dist/musicz.exe dist/musicz.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
   mac:
-    runs-on: macos-15-intel
+    # Apple-chip Mac (they're almost always free), building an Intel (x86_64) musicz through Rosetta,
+    # so it runs on Intel Macs and, through Rosetta, on Apple-chip Macs too.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install build tools
+      - name: Install Rosetta and the python.org Python (it includes Intel + Apple code and Tk)
         run: |
-          python -c "import tkinter; tkinter.Tcl(); print('tkinter', tkinter.TkVersion)"
-          python -m pip install --disable-pip-version-check pyinstaller slskd-api mutagen requests pillow
-      - name: Build musicz.app
+          softwareupdate --install-rosetta --agree-to-license || true
+          curl -fsSL -o python.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
+          sudo installer -pkg python.pkg -target /
+          PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
+          arch -x86_64 $PY -c "import platform, tkinter; tkinter.Tcl(); print(platform.machine(), 'tk', tkinter.TkVersion)"
+          arch -x86_64 $PY -m venv venv
+      - name: Install build tools (Intel versions)
+        run: arch -x86_64 venv/bin/python -m pip install --disable-pip-version-check pyinstaller slskd-api mutagen requests pillow
+      - name: Build musicz.app (Intel)
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed --name musicz \
+          arch -x86_64 venv/bin/python -m PyInstaller --noconfirm --clean --windowed --name musicz \
+            --target-arch x86_64 \
             --icon musicz.ico --add-data "musicz.ico:." \
             --osx-bundle-identifier com.josehoffmann.musicz \
             --hidden-import download_tag_organize --hidden-import library_utils \
             --hidden-import mb_helper --hidden-import deezer_helper \
             --hidden-import usb_sync --hidden-import mascot_sprite --hidden-import installer \
             --collect-submodules slskd_api music_bot_app.py
+          file dist/musicz.app/Contents/MacOS/musicz
           ditto -c -k --sequesterRsrc --keepParent dist/musicz.app musicz-mac.zip
           shasum -a 256 musicz-mac.zip | cut -d' ' -f1 > musicz-mac.zip.sha256
       - name: Attach to the release
